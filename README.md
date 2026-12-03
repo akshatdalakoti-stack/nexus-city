@@ -174,7 +174,7 @@ ml/          Python package nexus_ml: datasets, features, forecasting, anomaly d
 assistant/   Python package nexus_assistant: tools, LLM loop, rule-based mode, grounding check
 web/         Next.js command center
 deploy/k8s/  Kustomize manifests, KEDA ScaledObject, Prometheus + Grafana, build/deploy scripts
-docs/        Architecture and demo script
+docs/        Architecture, checkpointing design, benchmarks and demo script
 ```
 
 ## Machine learning
@@ -197,7 +197,7 @@ Measured on a laptop (Ryzen 7 7445HS, 15 GB RAM). Full tables, dates and conditi
 | What-if scenario (2 h) | 0.7–2.3 s at any branch point, with checkpoints | The first scenario far into a run still replays from the seed once (~3.4 s per simulated day here) |
 | Checkpointing (branch at day 30) | 102.8 s → 0.7 s (0.9–2.2 s in the worst case) | 1.6 MB per checkpoint, 186 MB for 30 days of one seed; writing them slows the simulation 12.4% |
 | Autoscaling (12-scenario burst) | 0 → 3 workers in 34 s, back to 0 in ~2 min | Single-node Docker Desktop cluster |
-| Tests | Go 66 passed (incl. PostGIS and checkpoint tests), ML 21 passed, assistant 25 passed | CI runs them all, but 9 ML tests skip there because trained models are not in git; no web tests |
+| Tests | Go 66 passed (incl. PostGIS and checkpoint tests), ML 21 passed, assistant 25 passed, web 4 passed | CI has never run on GitHub yet (nothing pushed since it was added); 9 ML tests skip there because trained models are not in git; web tests cover two components only |
 
 All model scores come from the project's own simulator, so they show how well the models learned
 the simulator, not real-world skill. More in [ml/README.md](ml/README.md) and `ml/reports/`.
@@ -208,7 +208,7 @@ the simulator, not real-world skill. More in [ml/README.md](ml/README.md) and `m
 cd core; go test ./...
 cd ml; uv run pytest
 cd assistant; uv run pytest
-cd web; npm run lint; npm run typecheck; npm run build
+cd web; npm run lint; npm run typecheck; npm test; npm run build
 bash scripts/check-determinism.sh   # same seed -> same state hash
 ```
 
@@ -219,7 +219,17 @@ The tests cover:
 - WebSocket delivery and an end-to-end flow from the worker through Redis and the gateway to REST;
 - data leakage and train/serve parity for the models;
 - scenario reproducibility, plus a complete scenario run through queue → worker → PostGIS → model
-  service.
+  service;
+- checkpoints: restoring and replaying gives exactly the state of a full replay, and corrupt or
+  stale checkpoints fall back without changing results;
+- the web dashboard rendering live data from a mocked gateway, and the scenario form sending the
+  right request.
+
+Web tests use **Vitest** and Testing Library in jsdom, with `fetch` and `WebSocket` replaced by a fake
+gateway that serves responses captured from a real one (`assistant/tests/fixtures`). Vitest was
+chosen over Playwright because both tests are about components and request payloads, not browser
+behaviour. They run in about 10 s with no browser download and no running backend. The cost is that
+nothing renders for real: the WebGL map and the charts are not tested.
 
 Go tests use an in-memory Redis (miniredis). The database tests run when `NEXUS_TEST_DATABASE_URL`
 points at a PostGIS server, and are skipped otherwise. Each test creates and drops its own scratch
@@ -234,7 +244,7 @@ database on that server, so packages can run in parallel.
   with the [golden hashes](core/testdata/golden-state-hashes.txt), so a change in simulation
   behaviour fails CI.
 - **Python:** `uv sync --locked` and `pytest` for `ml/` and `assistant/`.
-- **Web:** `npm ci`, lint, typecheck and build.
+- **Web:** `npm ci`, lint, typecheck, Vitest and build.
 
 ## API
 
@@ -259,7 +269,17 @@ written into the code or manifests.
 
 ## Limitations
 
-This is a portfolio project, not a production system. What it does **not** do:
+This is a portfolio project, not a production system.
+
+**Fixed since the first version:**
+- **CI** now runs every test suite on each push and pull request, including the PostGIS tests, a
+  race-detector run and a determinism check against golden state hashes. It has not run on GitHub
+  yet, because nothing has been pushed since it was added.
+- **The 7-day branching cap is gone.** Scenarios restore engine checkpoints instead of always
+  replaying from the seed ([docs/checkpointing.md](docs/checkpointing.md)).
+- **The web app has tests,** but only two component tests (see below).
+
+What it still does **not** do:
 
 **Data and models**
 - **All data is synthetic.** No real city, sensor or grid data is used, and nothing was validated
@@ -280,7 +300,8 @@ This is a portfolio project, not a production system. What it does **not** do:
 - **The first deep branch is slow.** Scenarios can branch anywhere in a run, but the first one far
   into a run replays from the seed (~3.4 s per simulated day here) and writes the checkpoints that
   later ones reuse. A cold branch more than about 80 simulated days in would exceed the worker's
-  5-minute job timeout. Any change to the simulation code invalidates every checkpoint.
+  5-minute job timeout. Any change to the simulation code invalidates every checkpoint, and they
+  are not small: ~1.6 MB each, ~186 MB per 30 simulated days of one seed.
 - **Run resume is still capped at 7 days.** A restarted simulation worker still replays its run from
   the seed, because it has no database access to read checkpoints.
 - **Assistant answers are slow and limited.** City Intelligence takes 10–30 s per answer and reports
@@ -298,10 +319,12 @@ This is a portfolio project, not a production system. What it does **not** do:
 - **Not deployed publicly.** It runs on Docker Compose or local Docker Desktop Kubernetes, and the
   deploy scripts are PowerShell, tested only on Windows.
 - **Testing gaps.**
+  - The web tests cover only the dashboard and the scenario form, against a mocked gateway. There
+    are no end-to-end browser tests, and the map, charts and other pages are untested.
   - The 9 ML inference tests skip in CI, because the trained models are not in git. They run
     locally after `nexus-ml train all`.
   - The database tests skip locally unless `NEXUS_TEST_DATABASE_URL` is set (CI sets it).
-  - The web app has no automated tests.
+  - The race detector runs only on the three Go packages that use goroutines.
   - There has been no load test with many users.
 - **Accessibility.** Checked with scripts and by hand, not with screen-reader users. The map itself
   has no text equivalent beyond the inspector and the lists.

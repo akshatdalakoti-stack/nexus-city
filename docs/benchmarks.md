@@ -45,6 +45,7 @@ for the database tests:
 | ML (`ml`, `pytest`) | 21 passed with trained models; 12 passed and 9 skipped without them |
 | Assistant (`assistant`, `pytest`) | 25 passed, 0 failed |
 | Web (`npm run lint`, `npm run typecheck`, `npm run build`) | No errors |
+| Web tests (`npm test`, Vitest) | 4 passed (dashboard: 2, scenario form: 2), about 10 s |
 
 **CI.** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs all of the above on every push
 and pull request, in four parallel jobs: Go, determinism, Python (ml and assistant) and web.
@@ -71,7 +72,8 @@ The honest part:
 - **Database tests used to clash.** With a database configured, `go test ./...` failed, because
   each package dropped the shared schema while another package was using it. Each test now creates
   its own scratch database.
-- **No web tests.** The web app has no unit or end-to-end tests yet.
+- **Web tests are narrow.** They cover the dashboard and the scenario form in jsdom, against a mocked
+  gateway. Nothing is tested in a real browser.
 
 ## 3. Machine learning
 
