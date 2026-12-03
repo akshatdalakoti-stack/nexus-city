@@ -4,30 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"testing"
 
 	"nexuscity/internal/city"
 	"nexuscity/internal/sim"
+	"nexuscity/internal/testdb"
 )
 
-// These tests need a PostGIS database, e.g. the development container:
+// These tests need a PostGIS server, e.g. the development container:
 //
-//	NEXUS_TEST_DATABASE_URL=postgres://nexus:nexus-dev@localhost:5433/nexus_test
+//	NEXUS_TEST_DATABASE_URL=postgres://postgres:secret@localhost:5433/postgres
 //
-// The schema is dropped and recreated, so never point this at real data.
+// Each test creates and drops its own scratch database on that server
+// (see internal/testdb), so tests in different packages can run at once.
 func openTest(t *testing.T) *Store {
 	t.Helper()
-	url := os.Getenv("NEXUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("NEXUS_TEST_DATABASE_URL not set")
-	}
 	ctx := context.Background()
-	s, err := Open(ctx, url)
+	s, err := Open(ctx, testdb.URL(t))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Migrate(ctx); err != nil {

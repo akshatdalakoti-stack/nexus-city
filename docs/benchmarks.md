@@ -32,20 +32,44 @@ it is.
 
 ## 2. Tests
 
-Run on 2026-11-26:
+Run on 2026-12-03, on the laptop above, with a throwaway `postgis/postgis:17-3.5-alpine` container
+for the database tests:
 
 | Suite | Result |
 |---|---|
-| Go (`core`, `go test ./...`) | 50 passed, **5 skipped**, 0 failed |
-| ML (`ml`, `pytest`) | 21 passed, 0 failed (90 s) |
-| Assistant (`assistant`, `pytest`) | 25 passed, 0 failed (16 s) |
-| Web (`npm run lint`, `npm run typecheck`) | No errors |
+| Go (`core`, `go test ./...` with `NEXUS_TEST_DATABASE_URL` set) | 55 passed, 0 skipped, 0 failed |
+| Go race detector (`-race` on gateway, simworker, scenarioworker) | No races reported |
+| Determinism (`scripts/check-determinism.sh`) | Same hash on both runs for seeds 42 and 7; seeds 42, 7 and 2026 match the golden hashes |
+| ML (`ml`, `pytest`) | 21 passed with trained models; 12 passed and 9 skipped without them |
+| Assistant (`assistant`, `pytest`) | 25 passed, 0 failed |
+| Web (`npm run lint`, `npm run typecheck`, `npm run build`) | No errors |
 
-- **Skipped tests:** the 5 skipped Go tests need a PostGIS database and only run when
-  `NEXUS_TEST_DATABASE_URL` is set. They are the database tests and the full scenario integration
-  test. They were not run for this page.
-- **No CI:** nothing runs the tests automatically.
-- **No web tests:** the web app has no unit or end-to-end tests.
+**CI.** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs all of the above on every push
+and pull request, in four parallel jobs: Go, determinism, Python (ml and assistant) and web.
+
+**CI time: not measured yet.** Nothing has been pushed since the workflow was added, so it has never
+run on GitHub. These are the times of the same steps on this laptop, without any caching:
+
+| Step | Local time |
+|---|---|
+| Go tests with `-race` (gateway, simworker, scenarioworker) | 69 s |
+| Go tests without `-race` (all other packages, incl. PostGIS) | 38 s |
+| Determinism script (5 one-day runs) | 40 s (while other tests ran) |
+| ML `pytest` (without models) | 117 s |
+| Assistant `pytest` | 35 s |
+| Web lint / typecheck / build | 52 s / 20 s / 63 s |
+
+The honest part:
+
+- **9 ML tests skip in CI.** They need trained models, which are not in git. They pass locally after
+  `nexus-ml train all`.
+- **The race detector covers 3 of 8 Go packages.** Those are the packages that start goroutines,
+  plus the integration test that runs them together. The rest is single-threaded simulation and
+  database code, where `-race` would make the run about 10× slower without checking anything new.
+- **Database tests used to clash.** With a database configured, `go test ./...` failed, because
+  each package dropped the shared schema while another package was using it. Each test now creates
+  its own scratch database.
+- **No web tests.** The web app has no unit or end-to-end tests yet.
 
 ## 3. Machine learning
 

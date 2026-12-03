@@ -101,7 +101,7 @@ func main() {
 	if ds != nil {
 		ds.manifest(*seed, *hours, e.StateHash())
 	}
-	fmt.Fprintf(os.Stderr, "simulated %.1f h in %s (state %s)\n", *hours, time.Since(start).Round(time.Millisecond), e.StateHash()[:12])
+	fmt.Fprintf(os.Stderr, "simulated %.1f h in %s (state %s)\n", *hours, time.Since(start).Round(time.Millisecond), e.StateHash())
 }
 
 // dataset writes long-format CSV tables sampled every sampleMin minutes.

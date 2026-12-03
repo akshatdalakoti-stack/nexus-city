@@ -25,7 +25,7 @@ be reproduced exactly and branched to test decisions.
    - A **Next.js command center** shows it all in real time. The system runs on **Kubernetes**,
      with Prometheus and Grafana monitoring every service.
 
-![go](https://img.shields.io/badge/Go-1.26-00ADD8) ![python](https://img.shields.io/badge/Python-3.12-3776AB) ![next](https://img.shields.io/badge/Next.js-16-black) ![k8s](https://img.shields.io/badge/Kubernetes-KEDA-326CE5)
+[![CI](https://github.com/akshatdalakoti-stack/nexus-city/actions/workflows/ci.yml/badge.svg)](https://github.com/akshatdalakoti-stack/nexus-city/actions/workflows/ci.yml) ![go](https://img.shields.io/badge/Go-1.26-00ADD8) ![python](https://img.shields.io/badge/Python-3.12-3776AB) ![next](https://img.shields.io/badge/Next.js-16-black) ![k8s](https://img.shields.io/badge/Kubernetes-KEDA-326CE5)
 
 ## My contribution
 
@@ -194,7 +194,7 @@ Measured on a laptop (Ryzen 7 7445HS, 15 GB RAM). Full tables, dates and conditi
 | Simulation speed | ~25,000–29,000 simulated seconds per second | Same final state hash on every repeat run |
 | What-if scenario (2 h) | 1.5–3 s | When branching early in a run; each simulated day of replay adds ~3 s |
 | Autoscaling (12-scenario burst) | 0 → 3 workers in 34 s, back to 0 in ~2 min | Single-node Docker Desktop cluster |
-| Tests | Go 50 passed (5 skipped), ML 21 passed, assistant 25 passed | Skipped tests need PostGIS; no CI; no web tests |
+| Tests | Go 55 passed (incl. PostGIS), ML 21 passed, assistant 25 passed | CI runs them all, but 9 ML tests skip there because trained models are not in git; no web tests |
 
 All model scores come from the project's own simulator, so they show how well the models learned
 the simulator, not real-world skill. More in [ml/README.md](ml/README.md) and `ml/reports/`.
@@ -206,6 +206,7 @@ cd core; go test ./...
 cd ml; uv run pytest
 cd assistant; uv run pytest
 cd web; npm run lint; npm run typecheck; npm run build
+bash scripts/check-determinism.sh   # same seed -> same state hash
 ```
 
 The tests cover:
@@ -218,7 +219,19 @@ The tests cover:
   service.
 
 Go tests use an in-memory Redis (miniredis). The database tests run when `NEXUS_TEST_DATABASE_URL`
-points at a scratch PostGIS database, and are skipped otherwise.
+points at a PostGIS server, and are skipped otherwise. Each test creates and drops its own scratch
+database on that server, so packages can run in parallel.
+
+[CI](.github/workflows/ci.yml) runs on every push and pull request:
+
+- **Go:** `gofmt`, `go vet` and `go test` with a PostGIS service container, so the database tests
+  run instead of being skipped. The race detector runs on the packages that start goroutines.
+- **Determinism:** [`scripts/check-determinism.sh`](scripts/check-determinism.sh) runs two seeds for a
+  simulated day twice each and fails if the final state hashes differ. It also compares three seeds
+  with the [golden hashes](core/testdata/golden-state-hashes.txt), so a change in simulation
+  behaviour fails CI.
+- **Python:** `uv sync --locked` and `pytest` for `ml/` and `assistant/`.
+- **Web:** `npm ci`, lint, typecheck and build.
 
 ## API
 
@@ -278,8 +291,9 @@ This is a portfolio project, not a production system. What it does **not** do:
 - **Not deployed publicly.** It runs on Docker Compose or local Docker Desktop Kubernetes, and the
   deploy scripts are PowerShell, tested only on Windows.
 - **Testing gaps.**
-  - There is no CI.
-  - The database tests need a PostGIS instance and are skipped by default.
+  - The 9 ML inference tests skip in CI, because the trained models are not in git. They run
+    locally after `nexus-ml train all`.
+  - The database tests skip locally unless `NEXUS_TEST_DATABASE_URL` is set (CI sets it).
   - The web app has no automated tests.
   - There has been no load test with many users.
 - **Accessibility.** Checked with scripts and by hand, not with screen-reader users. The map itself

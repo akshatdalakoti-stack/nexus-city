@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"nexuscity/internal/gateway"
 	"nexuscity/internal/simworker"
 	"nexuscity/internal/store"
+	"nexuscity/internal/testdb"
 )
 
 // fakeModels stands in for the Python services: it answers /predict/{model}
@@ -71,10 +71,7 @@ func fakeModels(t *testing.T) *httptest.Server {
 func jsonKey(h int) string { b, _ := json.Marshal(h); return string(b) }
 
 func TestCompleteScenarioExecution(t *testing.T) {
-	url := os.Getenv("NEXUS_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("NEXUS_TEST_DATABASE_URL not set")
-	}
+	url := testdb.URL(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	db, err := store.Open(ctx, url)
@@ -82,9 +79,6 @@ func TestCompleteScenarioExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Pool.Exec(ctx, `DROP SCHEMA public CASCADE; CREATE SCHEMA public;`); err != nil {
-		t.Fatal(err)
-	}
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
