@@ -28,11 +28,6 @@ be reproduced exactly and branched to test decisions.
 
 [![CI](https://github.com/akshatdalakoti-stack/nexus-city/actions/workflows/ci.yml/badge.svg)](https://github.com/akshatdalakoti-stack/nexus-city/actions/workflows/ci.yml) ![go](https://img.shields.io/badge/Go-1.26-00ADD8) ![python](https://img.shields.io/badge/Python-3.12-3776AB) ![next](https://img.shields.io/badge/Next.js-16-black) ![k8s](https://img.shields.io/badge/Kubernetes-KEDA-326CE5)
 
-## My contribution
-
-<!-- TODO: fill in. -->
-TODO
-
 ## Demo Video
 
 A short walkthrough of every feature:
