@@ -50,17 +50,20 @@ for the database tests:
 **CI.** [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs all of the above on every push
 and pull request, in four parallel jobs: Go, determinism, Python (ml and assistant) and web.
 
-**CI time: not measured yet.** Nothing has been pushed since the workflow was added, so it has never
-run on GitHub. These are the times of the same steps on this laptop, without any caching:
+**CI time on GitHub.** The first four runs, one per pushed commit on 2026-12-03, on
+GitHub-hosted `ubuntu-latest` runners. All passed. The jobs run in parallel, so the Go job sets the
+total.
 
-| Step | Local time |
-|---|---|
-| Go tests with `-race` (gateway, simworker, scenarioworker) | 69 s |
-| Go tests without `-race` (all other packages, incl. PostGIS) | 38 s |
-| Determinism script (5 one-day runs) | 40 s (while other tests ran) |
-| ML `pytest` (without models) | 117 s |
-| Assistant `pytest` | 35 s |
-| Web lint / typecheck / build | 52 s / 20 s / 63 s |
+| Commit | Total | Go (incl. PostGIS) | Determinism | Python (ml) | Python (assistant) | Web |
+|---|---|---|---|---|---|---|
+| `3d71587` (CI added) | 166 s | 161 s | 28 s | 29 s | 11 s | 53 s |
+| `78b08b5` (checkpointing) | 173 s | 169 s | 19 s | 28 s | 14 s | 38 s |
+| `02bf3ec` (web tests) | 124 s | 120 s | 39 s | 36 s | 12 s | 48 s |
+| `06622fa` (README) | 140 s | 136 s | 27 s | 31 s | 16 s | 53 s |
+
+The Go job's time varies by about 50 s between runs on the same code size, which is runner
+variance, not a trend. The database tests really ran: in the first run the `store` package took 11.7 s
+and `scenarioworker` 21.8 s, against well under a second when they skip.
 
 The honest part:
 

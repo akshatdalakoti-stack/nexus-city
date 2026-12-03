@@ -192,7 +192,7 @@ Measured on a laptop (Ryzen 7 7445HS, 15 GB RAM). Full tables, dates and conditi
 | What-if scenario (2 h) | 0.7–2.3 s at any branch point, with checkpoints | The first scenario far into a run still replays from the seed once (~3.4 s per simulated day here) |
 | Checkpointing (branch at day 30) | 102.8 s → 0.7 s (0.9–2.2 s in the worst case) | 1.6 MB per checkpoint, 186 MB for 30 days of one seed; writing them slows the simulation 12.4% |
 | Autoscaling (12-scenario burst) | 0 → 3 workers in 34 s, back to 0 in ~2 min | Single-node Docker Desktop cluster |
-| Tests | Go 66 passed (incl. PostGIS and checkpoint tests), ML 21 passed, assistant 25 passed, web 4 passed | CI has never run on GitHub yet (nothing pushed since it was added); 9 ML tests skip there because trained models are not in git; web tests cover two components only |
+| Tests | Go 66 passed (incl. PostGIS and checkpoint tests), ML 21 passed, assistant 25 passed, web 4 passed | CI runs them all on GitHub in about 2–3 min; 9 ML tests skip there because trained models are not in git; web tests cover two components only |
 
 All model scores come from the project's own simulator, so they show how well the models learned
 the simulator, not real-world skill. More in [ml/README.md](ml/README.md) and `ml/reports/`.
@@ -268,8 +268,8 @@ This is a portfolio project, not a production system.
 
 **Fixed since the first version:**
 - **CI** now runs every test suite on each push and pull request, including the PostGIS tests, a
-  race-detector run and a determinism check against golden state hashes. It has not run on GitHub
-  yet, because nothing has been pushed since it was added.
+  race-detector run and a determinism check against golden state hashes. A run takes about
+  2–3 minutes on GitHub.
 - **The 7-day branching cap is gone.** Scenarios restore engine checkpoints instead of always
   replaying from the seed ([docs/checkpointing.md](docs/checkpointing.md)).
 - **The web app has tests,** but only two component tests (see below).
