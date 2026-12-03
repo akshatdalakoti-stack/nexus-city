@@ -1,24 +1,36 @@
-# Nexus City — AI-Powered Smart City Digital Twin
+# Nexus City — Deterministic City Simulation with Reproducible What-If Branching
 
-A live digital twin of **Nexus City**, a fictional city of ~360,000 people.
-
-- A deterministic **Go simulation** runs the city's traffic, signals, incidents, weather, air quality,
-  electricity demand and emergency calls.
-- **XGBoost and Isolation Forest** models, trained on *other* simulated cities, forecast and watch it
-  live.
-- A **what-if engine** branches the live city to test decisions such as road closures, adaptive
-  signals or a heatwave.
-- **City Intelligence** answers questions from live data, forecasts and scenario runs, and checks
-  every number against its source.
-- A **Next.js command center** shows it all in real time.
-- The whole system runs on **Kubernetes**: KEDA scales the scenario workers on the queue, and
-  Prometheus and Grafana monitor every service.
-
-![go](https://img.shields.io/badge/Go-1.26-00ADD8) ![python](https://img.shields.io/badge/Python-3.12-3776AB) ![next](https://img.shields.io/badge/Next.js-16-black) ![k8s](https://img.shields.io/badge/Kubernetes-KEDA-326CE5)
+A simulation of **Nexus City**, a fictional city of ~360,000 people, built so that every run can
+be reproduced exactly and branched to test decisions.
 
 > **Everything here is synthetic.** Every value comes from the simulation, and nothing is a
 > measurement of a real city. Model scores show how well a model learned the simulator, not
 > real-world forecasting skill.
+
+1. **A deterministic Go simulation.** It runs the city's traffic, signals, incidents, weather, air
+   quality, electricity demand and emergency calls in fixed one-second steps. The state after *N*
+   steps is a pure function of `(seed, N)`: clock speed, pauses and how often results are read
+   never change it, and the tests check this with a hash of the state.
+2. **Reproducible what-if branching.** A scenario rebuilds the city at a chosen moment by
+   replaying from the seed, clones it into a baseline branch and a scenario branch, applies one
+   change (a road closure, adaptive signals, a heatwave, …) and compares them. The same spec
+   always gives the same result hash. Scenarios run asynchronously: the gateway queues them on
+   Redis Streams, and Go scenario workers in a consumer group run them, scaled from 0 to 3 by
+   **KEDA** on the queue's lag and in-flight count.
+3. **Layers on top of the simulation.**
+   - **XGBoost and Isolation Forest** models, trained on *other* simulated cities, forecast and
+     watch the live city.
+   - **City Intelligence**, an assistant, answers questions from live data, forecasts and scenario
+     runs, and checks every number against its source.
+   - A **Next.js command center** shows it all in real time. The system runs on **Kubernetes**,
+     with Prometheus and Grafana monitoring every service.
+
+![go](https://img.shields.io/badge/Go-1.26-00ADD8) ![python](https://img.shields.io/badge/Python-3.12-3776AB) ![next](https://img.shields.io/badge/Next.js-16-black) ![k8s](https://img.shields.io/badge/Kubernetes-KEDA-326CE5)
+
+## My contribution
+
+<!-- TODO: fill in. -->
+TODO
 
 ## Demo Video
 

@@ -1,11 +1,13 @@
-# Nexus City — Architecture
+# Nexus City — Architecture of a Deterministic City Simulation with What-If Branching
 
-Nexus City is a digital twin of a **fictional** city. A deterministic Go simulation produces
-everything the system shows; Python ML services learn from that simulation (on cities other
-than the live one) and predict it; a Go gateway serves it all to a Next.js command center. Every number on screen
-traces back to a simulation step. Nothing is generated in the UI, and nothing is real-world data.
+Nexus City simulates a **fictional** city. The core is a deterministic Go simulation whose state
+after *N* steps depends only on `(seed, N)`. On top of that guarantee sits reproducible what-if
+branching, run asynchronously by KEDA-scaled scenario workers. Python ML services (trained on
+cities other than the live one) and an assistant are secondary layers that read the simulation;
+a Go gateway serves it all to a Next.js command center. Every number on screen traces back to a
+simulation step. Nothing is generated in the UI, and nothing is real-world data.
 
-## 1. Overview
+## 1. Overview: the simulation first, layers on top
 
 | Concern | Choice | Why |
 |---|---|---|
@@ -18,20 +20,20 @@ traces back to a simulation step. Nothing is generated in the UI, and nothing is
 | Frontend | **Next.js 16**, Tailwind 4, shadcn/ui (Base UI), MapLibre GL 6, Recharts 3, Motion | — |
 | Platform | **Kubernetes** (Docker Desktop), Kustomize, **KEDA**, **Prometheus**, **Grafana** (Phase 5) | Plain manifests that `kubectl` applies without extra tools; KEDA scales scenario workers 0–3 on the Redis queue; every service exposes `/metrics`. |
 
-**One clock, one schema.** The simulation worker owns the clock. Every message carries the
-same envelope (`schema`, `run_id`, `seed`, `tick`, `sim_time`, `emitted_at`, `payload`), so any
-service can line up data from different streams by `(run_id, tick)`.
+**Determinism.** The engine advances in fixed one-second steps. Its state after *N* steps is a
+pure function of `(seed, N)`. Changing speed, pausing or reading output only changes how often
+steps run, never what they do (`TestSpeedChangesDoNotAffectResults`). Each subsystem
+(traffic, incidents, environment, energy, sensor faults, emergencies, injected anomalies) draws from its own PCG
+stream, so adding randomness in one never shifts another.
 
 **Branching.** A what-if scenario rebuilds the city at any moment of a run by re-simulating
 from the seed, which takes about 3 seconds per simulated day on a laptop CPU. It then clones the engine into a
 baseline branch and a scenario branch, so both start from the identical state. The same property lets a
 restarted simulation worker resume its run instead of starting over.
 
-**Determinism.** The engine advances in fixed one-second steps. Its state after *N* steps is a
-pure function of `(seed, N)`. Changing speed, pausing or reading output only changes how often
-steps run, never what they do (`TestSpeedChangesDoNotAffectResults`). Each subsystem
-(traffic, incidents, environment, energy, sensor faults, emergencies, injected anomalies) draws from its own PCG
-stream, so adding randomness in one never shifts another.
+**One clock, one schema.** The simulation worker owns the clock. Every message carries the
+same envelope (`schema`, `run_id`, `seed`, `tick`, `sim_time`, `emitted_at`, `payload`), so any
+service can line up data from different streams by `(run_id, tick)`.
 
 ## 2. Repository structure
 
@@ -254,7 +256,7 @@ to report the nearby impact, and air stations within 3 km of an industrial distr
 `RETENTION_SIM_DAYS` simulated days of their run are deleted. Only the newest `RETENTION_RUNS` live
 runs and `RETENTION_SCENARIOS` finished scenarios are kept.
 
-## 6. Simulation model (Phase 1)
+## 6. Deterministic simulation model (Phase 1)
 
 | Subsystem | Model | Notes |
 |---|---|---|
@@ -287,7 +289,7 @@ Station PM2.5 averages ~12 µg/m³ at night and ~40 µg/m³ in the morning peak.
 | 5 — Kubernetes + monitoring | Kustomize manifests for Docker Desktop's Kubernetes (probes, requests/limits, non-root, read-only filesystems, namespace RBAC), KEDA scaling of scenario workers 0–3 on queue lag and in-flight count with graceful worker shutdown, Prometheus metrics in every service, Prometheus + provisioned Grafana dashboard, gateway `/api/infra` from the Kubernetes API, Infrastructure page | **Done** |
 | 6 — Polish | Accessibility (names, labels, contrast, landmarks, skip link, reduced motion, small-screen navigation), rendering performance (memoised charts; Overview long tasks 20% → 3.5%), 623 MB ML image (CPU-only xgboost), demo script | **Done** |
 
-## 8. Machine learning (Phase 2)
+## 8. Machine learning: a forecasting layer (Phase 2)
 
 Full details and the honesty rules (no live-city training, embargoed chronological splits,
 held-out city, no-look-ahead and train/serve parity tests) are in [ml/README.md](../ml/README.md).
@@ -300,7 +302,7 @@ Current results are in `ml/reports/` and the Model Lab page.
 | PM2.5 (XGBoost, one per horizon) | Last valid reading, lags, other stations, district traffic, wind and downwind-of-industry, time | Station PM2.5 at +30/60 min | −35 / −49% vs persistence |
 | Anomaly (Isolation Forest × 3) | Deviations vs yesterday, neighbours and recent change, plus selected levels | Incidents, surges, faulty sensors, emission releases | Below rule baselines on F1 for air and energy; shown as a second opinion |
 
-## 9. What-if engine (Phase 3)
+## 9. Reproducible what-if branching (Phase 3)
 
 | Scenario | Change applied to the scenario branch | Validation |
 |---|---|---|
@@ -322,7 +324,7 @@ Example outcomes, all branching from the live seed at 08:00 for 2 h:
 - +30% demand adds 2.4 min.
 - A +6 °C heatwave adds 14% electricity use.
 
-## 10. City Intelligence (Phase 4)
+## 10. City Intelligence: an assistant layer (Phase 4)
 
 The assistant answers questions about the city only from tool results. It is a separate service
 (`assistant/`) and reaches the system through the gateway's public REST API, as the browser does.

@@ -1,4 +1,4 @@
-# Nexus City: demo script
+# Nexus City demo: deterministic simulation and what-if branching
 
 A guided walkthrough of about 15 minutes that shows every part of the system working on live
 data. The figures in **Expect** come from measured runs (seed 42). The exact numbers change with
@@ -33,7 +33,7 @@ Either way:
 City Intelligence uses an LLM if `LLM_API_KEY` or `GEMINI_API_KEY` was set at deploy time.
 Otherwise it uses rule-based mode, and the badge on its page tells you which.
 
-## 1. The city wakes up: Overview (2 min)
+## 1. The deterministic simulation: Overview (2 min)
 
 *Talking point: a deterministic simulation drives everything; one clock is shared by every
 service.*
@@ -46,7 +46,7 @@ service.*
 - **Districts:** Southgate (D4) and Pinecrest (D12) have the slowest EMS response, about
   13–14 min. No hospital sits in the south-east.
 
-## 2. Look closer: Live Twin (2 min)
+## 2. The same state on a map: Live Twin (2 min)
 
 *Talking point: the map is the same data, drawn as a twin.*
 
@@ -56,7 +56,7 @@ service.*
 - Turn on **Forecast +30 min** to recolour roads by predicted congestion.
 - Switch to **Replay** and drag back an hour to see the rush build.
 
-## 3. What happens next: AI Predictions and Model Lab (2 min)
+## 3. Forecasting layer: AI Predictions and Model Lab (2 min)
 
 *Talking point: real models, trained on* other *simulated cities and checked honestly.*
 
@@ -72,7 +72,7 @@ service.*
   - The anomaly forest scores **below** simple rules on F1 for air and energy, and the page says
     so. That is why the rule alerts stay primary.
 
-## 4. Test a decision: Scenario Lab (3 min)
+## 4. Reproducible what-if branching: Scenario Lab (3 min)
 
 *Talking point: branch the live city at this exact moment; only your change differs.*
 
@@ -85,7 +85,7 @@ service.*
 - Try **Signal timing → adaptive** during the rush. Expect journeys about 4% shorter.
 - Run the same spec twice: the result hash is identical, because the engine is deterministic.
 
-## 5. Ask the city: City Intelligence (3 min)
+## 5. Assistant layer: City Intelligence (3 min)
 
 *Talking point: answers only from tool results, and every number is checked.*
 
@@ -104,7 +104,7 @@ Click the suggested questions:
 Under each answer, open **tool calls** to see the raw data. The green line "N numbers checked
 against tool data" is the grounding check.
 
-## 6. Scale out: Infrastructure (2 min, Kubernetes only)
+## 6. KEDA-scaled scenario workers: Infrastructure (2 min, Kubernetes only)
 
 *Talking point: production-shaped: probes, limits, autoscaling and metrics, all real.*
 
