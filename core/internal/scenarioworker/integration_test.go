@@ -111,7 +111,9 @@ func TestCompleteScenarioExecution(t *testing.T) {
 
 	models := fakeModels(t)
 	defer models.Close()
-	w := New(Config{Consumer: "test-worker", ModelURLs: ParseModelURLs(models.URL)}, rdb, db)
+	// Checkpoints every simulated hour, so the rerun below restores one
+	// from PostGIS instead of replaying from the seed.
+	w := New(Config{Consumer: "test-worker", ModelURLs: ParseModelURLs(models.URL), CheckpointEvery: 3600}, rdb, db)
 	go func() { _ = w.Run(ctx) }()
 
 	post := func(body string) (int, map[string]any) {
@@ -129,6 +131,9 @@ func TestCompleteScenarioExecution(t *testing.T) {
 	}
 	if code, _ := post(`{"kind":"road_closure","params":{"road_ids":["R102"]},"duration_min":60,"surprise":1}`); code != 400 {
 		t.Fatalf("unknown field accepted: %d", code)
+	}
+	if code, _ := post(`{"kind":"road_closure","params":{"road_ids":["R102"]},"duration_min":60,"base_tick":86400000}`); code != 400 {
+		t.Fatalf("branch point ahead of the live run accepted: %d", code)
 	}
 	code, created := post(`{"kind":"road_closure","params":{"road_ids":["R102"]},"duration_min":60}`)
 	if code != http.StatusAccepted {
@@ -203,6 +208,15 @@ func TestCompleteScenarioExecution(t *testing.T) {
 	}
 	if sc2.ResultHash == nil || *sc2.ResultHash != result.ResultHash {
 		t.Fatalf("rerun produced a different result: %v vs %s", sc2.ResultHash, result.ResultHash)
+	}
+	var rerun struct {
+		RestoredFromTick int64 `json:"restored_from_tick"`
+	}
+	_ = json.Unmarshal(sc2.Result, &rerun)
+	var stored int
+	_ = db.Pool.QueryRow(ctx, `SELECT count(*) FROM sim_checkpoints WHERE seed = 42`).Scan(&stored)
+	if rerun.RestoredFromTick != 7200 || stored != 2 {
+		t.Fatalf("rerun should restore the 07:30 checkpoint from PostGIS: restored from %d, %d checkpoints stored", rerun.RestoredFromTick, stored)
 	}
 
 	res, _ := http.Get(ts.URL + "/api/scenarios/queue")

@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"time"
 
+	"nexuscity/internal/checkpoint"
 	"nexuscity/internal/city"
 	"nexuscity/internal/events"
 	"nexuscity/internal/scenario"
@@ -35,10 +37,12 @@ func main() {
 	quiet := flag.Bool("quiet", false, "do not print the hourly summary")
 	scenarioIn := flag.String("scenario", "", "run a what-if scenario from this spec JSON instead of a plain simulation")
 	resultOut := flag.String("result-out", "", "with -scenario: write the result JSON here (default: stdout)")
+	ckptDir := flag.String("checkpoint-dir", "", "with -scenario: restore from and write checkpoints in this directory")
+	ckptEvery := flag.Int("checkpoint-every-min", 360, "with -checkpoint-dir: simulated minutes between checkpoints (multiple of 60)")
 	flag.Parse()
 
 	if *scenarioIn != "" {
-		runScenario(*scenarioIn, *resultOut)
+		runScenario(*scenarioIn, *resultOut, *ckptDir, *ckptEvery)
 		return
 	}
 
@@ -224,14 +228,22 @@ func check(err error) {
 
 // runScenario executes one what-if scenario spec (see internal/scenario).
 // This is also the entry point for scenario Jobs in Kubernetes (Phase 5).
-func runScenario(specPath, out string) {
+func runScenario(specPath, out, ckptDir string, ckptEveryMin int) {
 	raw, err := os.ReadFile(specPath)
 	check(err)
 	var spec scenario.Spec
 	check(json.Unmarshal(raw, &spec))
-	res, _, err := scenario.Run(spec, func(phase string, f float64) {
+	var opt scenario.Options
+	if ckptDir != "" {
+		if ckptEveryMin <= 0 || ckptEveryMin%60 != 0 {
+			log.Fatal("-checkpoint-every-min must be a positive multiple of 60")
+		}
+		opt = scenario.Options{Checkpoints: checkpoint.Dir{Root: ckptDir}, IntervalTicks: int64(ckptEveryMin) * 60,
+			Logf: func(f string, a ...any) { log.Printf(f, a...) }}
+	}
+	res, _, err := scenario.RunWith(context.Background(), spec, func(phase string, f float64) {
 		fmt.Fprintf(os.Stderr, "%-20s %3.0f%%", phase, f*100)
-	})
+	}, opt)
 	fmt.Fprintln(os.Stderr)
 	check(err)
 	if out == "" {

@@ -11,8 +11,9 @@ be reproduced exactly and branched to test decisions.
    quality, electricity demand and emergency calls in fixed one-second steps. The state after *N*
    steps is a pure function of `(seed, N)`: clock speed, pauses and how often results are read
    never change it, and the tests check this with a hash of the state.
-2. **Reproducible what-if branching.** A scenario rebuilds the city at a chosen moment by
-   replaying from the seed, clones it into a baseline branch and a scenario branch, applies one
+2. **Reproducible what-if branching.** A scenario rebuilds the city at a chosen moment from the
+   nearest [checkpoint](docs/checkpointing.md) (a full engine snapshot, written every 6 simulated
+   hours), clones it into a baseline branch and a scenario branch, applies one
    change (a road closure, adaptive signals, a heatwave, …) and compares them. The same spec
    always gives the same result hash. Scenarios run asynchronously: the gateway queues them on
    Redis Streams, and Go scenario workers in a consumer group run them, scaled from 0 to 3 by
@@ -77,8 +78,9 @@ flowchart LR
 - **One clock, one schema:** the simulation owns the clock, and every message shares one envelope
   (`schema`, `run_id`, `seed`, `tick`, `sim_time`, `payload`).
 - **Deterministic branching:** the state after *N* steps depends only on `(seed, N)`. A scenario
-  replays the run up to a moment, then clones it into a baseline branch and a scenario branch.
-  The same spec always gives the same result hash.
+  restores the newest checkpoint before its branch point, replays the rest, then clones the engine
+  into a baseline branch and a scenario branch. The same spec always gives the same result hash,
+  with or without checkpoints. Design: [docs/checkpointing.md](docs/checkpointing.md).
 - **Async scenario execution:** the gateway queues an ID and returns at once. Workers in a Redis
   consumer group pick up scenarios, with at-least-once delivery and reclaim of stalled jobs.
 
@@ -192,9 +194,10 @@ Measured on a laptop (Ryzen 7 7445HS, 15 GB RAM). Full tables, dates and conditi
 | PM2.5 forecast (XGBoost) | 35–49% lower MAE than persistence | Persistence is a weak baseline; error rises 30–42% on an unseen city |
 | Anomaly detection (Isolation Forest) | F1 0.12–0.48 | **Loses to simple rules** or ties in every domain, so rules stay primary |
 | Simulation speed | ~25,000–29,000 simulated seconds per second | Same final state hash on every repeat run |
-| What-if scenario (2 h) | 1.5–3 s | When branching early in a run; each simulated day of replay adds ~3 s |
+| What-if scenario (2 h) | 0.7–2.3 s at any branch point, with checkpoints | The first scenario far into a run still replays from the seed once (~3.4 s per simulated day here) |
+| Checkpointing (branch at day 30) | 102.8 s → 0.7 s (0.9–2.2 s in the worst case) | 1.6 MB per checkpoint, 186 MB for 30 days of one seed; writing them slows the simulation 12.4% |
 | Autoscaling (12-scenario burst) | 0 → 3 workers in 34 s, back to 0 in ~2 min | Single-node Docker Desktop cluster |
-| Tests | Go 55 passed (incl. PostGIS), ML 21 passed, assistant 25 passed | CI runs them all, but 9 ML tests skip there because trained models are not in git; no web tests |
+| Tests | Go 66 passed (incl. PostGIS and checkpoint tests), ML 21 passed, assistant 25 passed | CI runs them all, but 9 ML tests skip there because trained models are not in git; no web tests |
 
 All model scores come from the project's own simulator, so they show how well the models learned
 the simulator, not real-world skill. More in [ml/README.md](ml/README.md) and `ml/reports/`.
@@ -274,8 +277,12 @@ This is a portfolio project, not a production system. What it does **not** do:
 **Scenarios and assistant**
 - **Model responses, not evidence.** Scenario results show how the simulator reacts to a change.
   The forecasts inside them come from models that never saw a closed road or adaptive signals.
-- **7-day cap.** Scenarios can only branch within the first 7 simulated days of a run, because they
-  replay from the seed and there are no checkpoints.
+- **The first deep branch is slow.** Scenarios can branch anywhere in a run, but the first one far
+  into a run replays from the seed (~3.4 s per simulated day here) and writes the checkpoints that
+  later ones reuse. A cold branch more than about 80 simulated days in would exceed the worker's
+  5-minute job timeout. Any change to the simulation code invalidates every checkpoint.
+- **Run resume is still capped at 7 days.** A restarted simulation worker still replays its run from
+  the seed, because it has no database access to read checkpoints.
 - **Assistant answers are slow and limited.** City Intelligence takes 10–30 s per answer and reports
   what the data shows, not causes. Its grounding check catches invented numbers, but not wrong
   reasoning.

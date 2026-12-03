@@ -101,7 +101,7 @@ func TestValidate(t *testing.T) {
 	bad := []Spec{
 		{Kind: "earthquake", DurationMin: 60},
 		{Kind: Heatwave, DurationMin: 5, Params: Params{TempDeltaC: 5}},
-		{Kind: Heatwave, DurationMin: 60, BaseTick: MaxBaseTick + 1, Params: Params{TempDeltaC: 5}},
+		{Kind: Heatwave, DurationMin: 60, BaseTick: -1, Params: Params{TempDeltaC: 5}},
 		{Kind: Heatwave, DurationMin: 60, Params: Params{TempDeltaC: 40}},
 		{Kind: RoadClosure, DurationMin: 60, Params: Params{RoadIDs: []string{"R9999"}}},
 		{Kind: RoadClosure, DurationMin: 60},

@@ -26,10 +26,13 @@ steps run, never what they do (`TestSpeedChangesDoNotAffectResults`). Each subsy
 (traffic, incidents, environment, energy, sensor faults, emergencies, injected anomalies) draws from its own PCG
 stream, so adding randomness in one never shifts another.
 
-**Branching.** A what-if scenario rebuilds the city at any moment of a run by re-simulating
-from the seed, which takes about 3 seconds per simulated day on a laptop CPU. It then clones the engine into a
-baseline branch and a scenario branch, so both start from the identical state. The same property lets a
-restarted simulation worker resume its run instead of starting over.
+**Branching.** A what-if scenario rebuilds the city at any moment of a run. It restores the newest
+[checkpoint](checkpointing.md) at or before that moment (a full snapshot of the engine, written every
+6 simulated hours) and re-simulates only the rest. Without a checkpoint it re-simulates from the seed,
+which costs a few seconds per simulated day ([benchmarks](benchmarks.md#6-checkpointing)). It then
+clones the engine into a baseline branch and a scenario branch, so both start from the identical state.
+Either way, the result is bit for bit the same. The same determinism lets a restarted simulation worker
+resume its run instead of starting over.
 
 **One clock, one schema.** The simulation worker owns the clock. Every message carries the
 same envelope (`schema`, `run_id`, `seed`, `tick`, `sim_time`, `emitted_at`, `payload`), so any
@@ -51,9 +54,10 @@ service can line up data from different streams by `(run_id, tick)`.
 │   │   ├── sim/                Engine: traffic, signals, incidents, weather, PM2.5, energy, EMS, alerts,
 │   │   │                       interventions, en-route rerouting, adaptive signals, Clone()
 │   │   ├── scenario/           Spec validation, baseline/scenario branching, comparison, result hash
+│   │   ├── checkpoint/         Checkpoint format (versioned header, checksum), directory store, restore with fallback
 │   │   ├── scenarioworker/     Queue consumption, PostGIS context, model forecasts per branch
 │   │   ├── store/              PostgreSQL + PostGIS: embedded migrations, scenarios, recorder tables
-│   │   │   └── migrations/     001_init.sql
+│   │   │   └── migrations/     001_init.sql, 002_checkpoints.sql
 │   │   ├── recorder/           Stream → database persistence
 │   │   ├── events/             Wire contract (envelope, telemetry, frames, events, control)
 │   │   ├── bus/                Redis Streams helpers and retention caps
@@ -242,6 +246,10 @@ forecasts(id, model_version_id, run_id, issued_tick, target_tick, entity_type, e
 -- What-if engine
 scenario_configs(id, name, kind, params jsonb, base_run_id, base_tick, seed, created_at)
 scenario_results(id, scenario_id, status, sim_run_id, baseline_run_id, metrics jsonb, diffs jsonb, started_at, finished_at)
+
+-- Engine checkpoints (002_checkpoints.sql, docs/checkpointing.md); run_id is provenance only
+sim_checkpoints(sim_version, seed, tick, run_id, size_bytes, payload_sha256, data bytea, created_at,
+                PRIMARY KEY (sim_version, seed, tick))
 ```
 
 As built, `simulation_runs` also tracks each run's `last_tick`. `scenario_configs` carries status,
@@ -312,7 +320,8 @@ Current results are in `ml/reports/` and the Model Lab page.
 | Industrial spike | One industrial district's stack emissions × factor | industrial district, 1 < factor ≤ 10 |
 | Heatwave | Temperature + Δ °C, which raises cooling load through the demand model | 0 < Δ ≤ 15 |
 
-Durations run from 30 minutes to 6 hours, branching from any tick up to 7 days into a run. Each
+Durations run from 30 minutes to 6 hours, branching from any tick the live run has reached (the old
+7-day limit is gone; see [checkpointing.md](checkpointing.md)). Each
 spec has a hash, and each outcome has a result hash: the same spec always gives the same result
 hash (`TestSameSpecSameResult`, plus an end-to-end rerun in `TestCompleteScenarioExecution`). A
 two-hour scenario takes about 1.5–3 s, including the forecasts.
@@ -422,7 +431,8 @@ Details are in [deploy/k8s/README.md](../deploy/k8s/README.md).
 - Isolation Forest scores below simple rules on F1 for air quality and energy. The rule alerts stay primary.
 - Accessibility was checked with scripted tests (names, labels, contrast, structure, overflow) and by hand. The map canvas has no text equivalent beyond the inspector, lists and tables on other pages. Charts are visual summaries of data that also appears as numbers.
 - Kubernetes runs on a single Docker Desktop node: this shows scheduling, probes and autoscaling, not high availability. The gateway and the simulation run one replica each (in-memory history; the clock owner). Redis and Prometheus keep no persistent data.
-- Scenarios and run resume re-simulate from the seed, so they only work within the first 7 simulated days of a run (about 2.8 hours of wall time at 60×). Engine checkpoints would remove this limit.
+- Scenarios restore the nearest engine checkpoint, so they can branch anywhere in a run. The first scenario far into a run still re-simulates from the seed once (a few seconds per simulated day), writing checkpoints that later scenarios reuse. Any change to the simulation code invalidates every checkpoint (by design).
+- Run resume (a restarted simulation worker) still re-simulates from the seed and is still capped at 7 simulated days, because the simulation worker has no database access to read checkpoints.
 - City Intelligence reports *what the data shows*, not why: the simulation records no causes.
 - LLM answers depend on the provider and model. The grounding check catches invented numbers, but not wrong reasoning about correct ones.
 - In testing, answers took 10–30 s, or about a minute when a scenario runs; they take longer when the provider is slow. Conversations are not stored, and only the last 20 turns are sent with each question.

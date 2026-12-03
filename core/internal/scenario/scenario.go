@@ -10,15 +10,18 @@
 package scenario
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
 	"strings"
 	"time"
 
+	"nexuscity/internal/checkpoint"
 	"nexuscity/internal/city"
 	"nexuscity/internal/events"
 	"nexuscity/internal/sim"
@@ -39,10 +42,9 @@ var Kinds = []string{RoadClosure, RushHour, SignalTiming, IndustrialSpike, Heatw
 const (
 	MinDurationMin = 30
 	MaxDurationMin = 360
-	MaxBaseTick    = 7 * 86400 // branch from at most a week into a run
-	SampleEvery    = 300       // seconds between comparison samples
-	HistorySamples = 289       // 24 h of 5-minute telemetry kept for model forecasts
-	MaxClosedRoads = 24        // enough to close a whole highway (Highway A has 12 segments)
+	SampleEvery    = 300 // seconds between comparison samples
+	HistorySamples = 289 // 24 h of 5-minute telemetry kept for model forecasts
+	MaxClosedRoads = 24  // enough to close a whole highway (Highway A has 12 segments)
 )
 
 // Params holds the settings for each kind; only the fields of the chosen kind are used.
@@ -76,8 +78,10 @@ func (s Spec) Validate(c *city.City) error {
 	if s.DurationMin < MinDurationMin || s.DurationMin > MaxDurationMin {
 		return fmt.Errorf("duration_min must be between %d and %d", MinDurationMin, MaxDurationMin)
 	}
-	if s.BaseTick < 0 || s.BaseTick > MaxBaseTick {
-		return fmt.Errorf("base_tick must be between 0 and %d", MaxBaseTick)
+	// There is no upper limit here: checkpoints make deep branch points
+	// cheap. The gateway only accepts ticks the live run has reached.
+	if s.BaseTick < 0 {
+		return errors.New("base_tick must not be negative")
 	}
 	p := s.Params
 	switch s.Kind {
@@ -220,8 +224,12 @@ type Result struct {
 	Forecasts    json.RawMessage `json:"forecasts,omitempty"`       // model forecasts per branch, added by the worker
 	Context      json.RawMessage `json:"context,omitempty"`         // spatial context (PostGIS), added by the worker
 	FastForwardS float64         `json:"fast_forward_s"`
-	RunS         float64         `json:"run_s"`
-	Note         string          `json:"note"`
+	// Where the baseline replay started: 0 = from the seed, otherwise the
+	// tick of the checkpoint it restored. Not part of the result hash.
+	RestoredFromTick   int64   `json:"restored_from_tick"`
+	CheckpointsWritten int     `json:"checkpoints_written"`
+	RunS               float64 `json:"run_s"`
+	Note               string  `json:"note"`
 }
 
 type SeriesPair struct {
@@ -356,18 +364,38 @@ func round(v float64, d int) float64 {
 // Progress reports how far a run has got, from 0 to 1.
 type Progress func(phase string, fraction float64)
 
-// Run executes a validated spec. It is deterministic: the same spec gives
-// the same ResultHash.
+// Options adds checkpointing to Run. The zero value replays from the seed
+// and writes nothing, exactly as before checkpoints existed.
+type Options struct {
+	Checkpoints   checkpoint.Store // where to look for and write checkpoints; nil disables
+	IntervalTicks int64            // write a checkpoint every this many ticks while replaying; 0 writes none
+	RunID         string           // recorded on written checkpoints, for provenance
+	Logf          func(format string, args ...any)
+}
+
+// Run executes a validated spec by replaying from the seed. It is
+// deterministic: the same spec gives the same ResultHash.
 func Run(spec Spec, progress Progress) (*Result, *Branches, error) {
+	return RunWith(context.Background(), spec, progress, Options{})
+}
+
+// RunWith is Run with checkpoints: it restores the newest usable checkpoint
+// at or before the branch tick, replays only the remaining ticks, and writes
+// checkpoints at interval boundaries it passes. The result (and its hash)
+// is identical to Run's; only the time taken differs.
+func RunWith(ctx context.Context, spec Spec, progress Progress, opt Options) (*Result, *Branches, error) {
 	if progress == nil {
 		progress = func(string, float64) {}
+	}
+	logf := opt.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
 	}
 	c := city.Generate(spec.Seed)
 	if err := spec.Validate(c); err != nil {
 		return nil, nil, err
 	}
 	t0 := time.Now()
-	e := sim.New(c)
 	var history []*events.Telemetry
 	keep := func(ts []*events.Telemetry) {
 		for _, t := range ts {
@@ -379,13 +407,39 @@ func Run(spec Spec, progress Progress) (*Result, *Branches, error) {
 			history = history[over:]
 		}
 	}
+	var e *sim.Engine
+	var from int64
+	if opt.Checkpoints != nil {
+		if r := checkpoint.Latest(ctx, opt.Checkpoints, c, spec.BaseTick, logf); r != nil {
+			e, history, from = r.Engine, r.History, r.Tick
+		}
+	}
+	if e == nil {
+		e = sim.New(c)
+	}
 	keep(e.DrainTelemetry())
+	written := 0
 	for e.Tick < spec.BaseTick {
-		chunk := min(spec.BaseTick-e.Tick, 3600)
-		e.StepN(int(chunk))
+		next := min(spec.BaseTick, e.Tick+3600)
+		if opt.IntervalTicks > 0 {
+			next = min(next, (e.Tick/opt.IntervalTicks+1)*opt.IntervalTicks)
+		}
+		e.StepN(int(next - e.Tick))
 		keep(e.DrainTelemetry())
 		e.DrainEvents()
-		progress("rebuilding baseline", 0.5*float64(e.Tick)/float64(max(spec.BaseTick, 1)))
+		if opt.Checkpoints != nil && opt.IntervalTicks > 0 && e.Tick%opt.IntervalTicks == 0 {
+			// Every boundary passed here is either missing from the store or
+			// newer than the checkpoint we restored, i.e. failed its checks,
+			// so (re)writing it heals the store.
+			if blob, h, err := checkpoint.Encode(e, history, opt.RunID); err != nil {
+				logf("checkpoint at tick %d not written: %v", e.Tick, err)
+			} else if err := opt.Checkpoints.Save(ctx, h, blob); err != nil {
+				logf("checkpoint at tick %d not saved: %v", e.Tick, err)
+			} else {
+				written++
+			}
+		}
+		progress("rebuilding baseline", 0.5*float64(e.Tick-from)/float64(max(spec.BaseTick-from, 1)))
 	}
 	ff := time.Since(t0)
 
@@ -443,6 +497,7 @@ func Run(spec Spec, progress Progress) (*Result, *Branches, error) {
 	}
 	res.ResultHash = res.hash()
 	res.FastForwardS = round(ff.Seconds(), 2)
+	res.RestoredFromTick, res.CheckpointsWritten = from, written
 	res.RunS = round(time.Since(t1).Seconds(), 2)
 	return res, &Branches{Baseline: base.history, Scenario: scen.history}, nil
 }

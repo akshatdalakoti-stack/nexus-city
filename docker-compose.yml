@@ -103,6 +103,8 @@ services:
       DATABASE_URL: *database-url
       MODEL_URLS: "traffic=http://ml-traffic:8090,energy=http://ml-energy:8090,pm25=http://ml-pm25:8090"
       SCENARIO_HEALTH_ADDR: ":8082"
+      CHECKPOINT_INTERVAL_MIN: ${CHECKPOINT_INTERVAL_MIN:-360}
+      CHECKPOINT_MAX_PER_SEED: ${CHECKPOINT_MAX_PER_SEED:-240}
       GOMEMLIMIT: 400MiB
     depends_on:
       redis: { condition: service_healthy }

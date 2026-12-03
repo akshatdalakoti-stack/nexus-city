@@ -127,8 +127,8 @@ Points to leave with:
 - Every number on screen traces back to a simulation step, a model output, a scenario run, or a
   live metric.
 - Known limits are listed in [architecture.md](architecture.md#12-assumptions-and-limitations).
-  For example, scenarios only work within the first 7 simulated days of a run, and model scores
-  measure the simulator, not real-world skill.
+  For example, the first scenario far into a run has to re-simulate from the seed once, and model
+  scores measure the simulator, not real-world skill.
 
 ## If something goes wrong
 

@@ -102,6 +102,13 @@ func (s *Server) handleCreateScenario(w http.ResponseWriter, r *http.Request) {
 	if req.BaseTick != nil {
 		base = *req.BaseTick
 	}
+	// Branch points are no longer capped at 7 days (checkpoints make deep
+	// ones cheap), but only moments the live run has reached are allowed,
+	// so a request cannot ask the workers to simulate an arbitrary future.
+	if base > clk.Tick {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("base_tick %d is ahead of the live run (tick %d)", base, clk.Tick))
+		return
+	}
 	if req.DurationMin == 0 {
 		req.DurationMin = 120
 	}

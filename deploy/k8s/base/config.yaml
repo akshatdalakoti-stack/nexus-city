@@ -13,6 +13,8 @@ data:
   ALLOWED_ORIGINS: http://localhost:3000
   GATEWAY_HISTORY_LIMIT: "1440"
   MODEL_URLS: http://ml:8090
+  CHECKPOINT_INTERVAL_MIN: "360"
+  CHECKPOINT_MAX_PER_SEED: "240"
   ASSISTANT_URL: http://assistant:8095
   PROMETHEUS_URL: http://prometheus:9090
   GRAFANA_PUBLIC_URL: http://localhost:3001

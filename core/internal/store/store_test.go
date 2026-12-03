@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"testing"
 
 	"nexuscity/internal/city"
@@ -38,8 +39,9 @@ func TestMigrationsAreIdempotent(t *testing.T) {
 	}
 	var n int
 	s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM schema_migrations`).Scan(&n)
-	if n != 1 {
-		t.Fatalf("%d migrations recorded", n)
+	files, _ := fs.Glob(migrations, "migrations/*.sql")
+	if n != len(files) {
+		t.Fatalf("%d migrations recorded, %d files", n, len(files))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -52,10 +53,21 @@ func main() {
 	}
 	defer db.Close()
 
+	// Checkpoints: one every CHECKPOINT_INTERVAL_MIN simulated minutes
+	// (a multiple of 60; 0 disables), at most CHECKPOINT_MAX_PER_SEED per seed.
+	everyMin, err1 := strconv.Atoi(env("CHECKPOINT_INTERVAL_MIN", "360"))
+	maxPerSeed, err2 := strconv.Atoi(env("CHECKPOINT_MAX_PER_SEED", "240"))
+	if err1 != nil || err2 != nil || everyMin < 0 || everyMin%60 != 0 || maxPerSeed < 0 {
+		slog.Error("CHECKPOINT_INTERVAL_MIN must be a non-negative multiple of 60 and CHECKPOINT_MAX_PER_SEED a non-negative integer")
+		os.Exit(2)
+	}
+
 	host, _ := os.Hostname()
 	w := scenarioworker.New(scenarioworker.Config{
-		Consumer:  env("SCENARIO_CONSUMER", host),
-		ModelURLs: scenarioworker.ParseModelURLs(env("MODEL_URLS", "http://localhost:8090")),
+		Consumer:             env("SCENARIO_CONSUMER", host),
+		ModelURLs:            scenarioworker.ParseModelURLs(env("MODEL_URLS", "http://localhost:8090")),
+		CheckpointEvery:      int64(everyMin) * 60,
+		CheckpointMaxPerSeed: maxPerSeed,
 	}, rdb, db)
 
 	mux := http.NewServeMux()

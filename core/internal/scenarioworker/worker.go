@@ -21,6 +21,7 @@ import (
 	"nexuscity/internal/events"
 	"nexuscity/internal/metrics"
 	"nexuscity/internal/scenario"
+	"nexuscity/internal/sim"
 	"nexuscity/internal/store"
 )
 
@@ -30,6 +31,11 @@ type Config struct {
 	ModelURLs  map[string]string // model -> base URL of its inference service
 	ClaimIdle  time.Duration     // reclaim scenarios a crashed worker left unacknowledged
 	JobTimeout time.Duration     // upper bound for one scenario, including during shutdown
+
+	// Checkpoints (docs/checkpointing.md), kept in PostGIS and shared by
+	// all workers. CheckpointEvery is in simulated seconds; 0 disables them.
+	CheckpointEvery      int64
+	CheckpointMaxPerSeed int // newest checkpoints kept per seed; 0 keeps all
 }
 
 // ParseModelURLs reads "traffic=http://a:8090,energy=http://b:8090" or a
@@ -87,7 +93,15 @@ func (w *Worker) Run(ctx context.Context) error {
 	if err := EnsureGroup(ctx, w.rdb); err != nil {
 		return err
 	}
-	slog.Info("scenario worker ready", "consumer", w.cfg.Consumer, "models", w.cfg.ModelURLs)
+	if w.cfg.CheckpointEvery > 0 {
+		if n, err := w.db.Checkpoints().Prune(ctx, sim.CodeVersion(), w.cfg.CheckpointMaxPerSeed); err != nil {
+			slog.Warn("checkpoint pruning failed", "err", err)
+		} else if n > 0 {
+			slog.Info("pruned checkpoints", "deleted", n, "sim_version", sim.CodeVersion())
+		}
+	}
+	slog.Info("scenario worker ready", "consumer", w.cfg.Consumer, "models", w.cfg.ModelURLs,
+		"checkpoint_every_s", w.cfg.CheckpointEvery, "sim_version", sim.CodeVersion())
 	for ctx.Err() == nil {
 		msgs, err := w.next(ctx)
 		if err != nil {
@@ -217,11 +231,20 @@ func (w *Worker) Process(ctx context.Context, id string) {
 		_ = w.db.SetProgress(ctx, id, phase, f*0.9)
 		w.publish(ctx, sc, events.ScenarioUpdate{ID: id, Status: "running", Phase: phase, Progress: f * 0.9, Worker: w.cfg.Consumer})
 	}
-	res, branches, err := scenario.Run(spec, progress)
+	opt := scenario.Options{Logf: func(f string, a ...any) { slog.Warn(fmt.Sprintf(f, a...), "id", id) }}
+	if w.cfg.CheckpointEvery > 0 {
+		opt.Checkpoints, opt.IntervalTicks = w.db.Checkpoints(), w.cfg.CheckpointEvery
+		if sc.BaseRunID != nil {
+			opt.RunID = *sc.BaseRunID
+		}
+	}
+	res, branches, err := scenario.RunWith(ctx, spec, progress, opt)
 	if err != nil {
 		fail(err)
 		return
 	}
+	slog.Info("baseline rebuilt", "id", id, "restored_from_tick", res.RestoredFromTick,
+		"replayed_ticks", spec.BaseTick-res.RestoredFromTick, "checkpoints_written", res.CheckpointsWritten, "fast_forward_s", res.FastForwardS)
 	c := city.Generate(spec.Seed)
 
 	progress("adding spatial context", 0.92)

@@ -13,7 +13,8 @@ it is.
 
 | Section | Measured |
 |---|---|
-| Simulation speed, tests | 2026-11-26 (re-run for this page) |
+| Simulation speed | 2026-11-26 (re-run for this page) |
+| Tests, CI, checkpointing | 2026-12-03 |
 | ML models | Trained and evaluated 2026-11-19 (`ml/reports/`) |
 | Scenarios, autoscaling, memory, images, frontend | 2026-11-21, during the Kubernetes and polish phases (not re-run since) |
 
@@ -27,8 +28,9 @@ it is.
 | 168 h (7 days) | 20.89 / 21.05 / 21.46 s | ~28,200–29,000 | `9e391841bfa9` all 3 runs |
 
 - **Determinism:** every repeat ended in the same state hash.
-- **Scenario cost:** a what-if scenario first re-simulates the run up to its branch point. That
-  costs about **3 s per simulated day** before the scenario itself runs.
+- **Scenario cost:** a what-if scenario first rebuilds the city at its branch point. Without a
+  checkpoint that means re-simulating from the seed, about **3–3.5 s per simulated day**. With
+  checkpoints it is under 1.1 s wherever the branch point is ([§ 6](#6-checkpointing)).
 
 ## 2. Tests
 
@@ -37,7 +39,7 @@ for the database tests:
 
 | Suite | Result |
 |---|---|
-| Go (`core`, `go test ./...` with `NEXUS_TEST_DATABASE_URL` set) | 55 passed, 0 skipped, 0 failed |
+| Go (`core`, `go test ./...` with `NEXUS_TEST_DATABASE_URL` set) | 66 passed, 0 failed; 1 skipped (the opt-in checkpoint benchmark) |
 | Go race detector (`-race` on gateway, simworker, scenarioworker) | No races reported |
 | Determinism (`scripts/check-determinism.sh`) | Same hash on both runs for seeds 42 and 7; seeds 42, 7 and 2026 match the golden hashes |
 | ML (`ml`, `pytest`) | 21 passed with trained models; 12 passed and 9 skipped without them |
@@ -153,7 +155,7 @@ Measured on 2026-11-21 on Docker Desktop Kubernetes (one node). Not re-run since
 
 | What | Result | Conditions |
 |---|---|---|
-| One 2-hour what-if scenario | 1.5–3 s, including model forecasts | Branching at 08:00 on day 1. Later branch points add ~3 s per simulated day of replay. |
+| One 2-hour what-if scenario | 1.5–3 s, including model forecasts | Branching at 08:00 on day 1, before checkpoints existed. For branch latency with checkpoints, see [§ 6](#6-checkpointing). |
 | Autoscaling, 12-scenario burst | 0 → 1 worker at 4 s, 3 workers at 34 s, queue empty at 63 s, back to 0 at ~123 s | KEDA, 0–3 workers. 18 test scenarios completed on 4 different pods, none failed. |
 | Idle memory per service | ML (4 models) ~380 MiB, assistant ~70 MiB, gateway ~25 MiB, recorder ~19 MiB, sim ~17 MiB | Measured at idle; under load is higher |
 | Container images | Go services ~22–28 MB each, assistant ~245 MB, web ~313 MB, ML serving image 623 MB (was 1.51 GB) | The ML image with all four models baked in is 727 MB |
@@ -169,3 +171,59 @@ Measured on 2026-11-21 on Docker Desktop Kubernetes (one node). Not re-run since
 - **LLM quality.** City Intelligence answers took 10–30 s in testing, and about a minute when they
   ran a scenario. There is no benchmark of answer correctness. A grounding check flags numbers that
   don't appear in the data, but it can't catch wrong reasoning about correct numbers.
+
+## 6. Checkpointing
+
+Measured on 2026-12-03 on the laptop above, with Docker stopped and nothing else running, by
+`TestBranchLatencyBenchmark` in `core/internal/scenario/bench_test.go`:
+
+```
+NEXUS_BENCH=1 go test -run BranchLatency -v -timeout 60m ./internal/scenario
+```
+
+**Setup:**
+
+- seed 42;
+- a 2-hour road closure (R102);
+- checkpoints every 6 simulated hours, written by one cold 30-day run into a directory store;
+- the time is the scenario's whole run inside `scenario.RunWith`: rebuilding the city at the branch
+  point, then simulating both branches. Queueing and model forecasts are not included;
+- "Before" is one run. "After" is the median of 3.
+- The result hash was the same with and without checkpoints in every case.
+
+| Branch point | Before (replay from the seed) | After, branching exactly at a checkpoint | After, worst case (5 h 55 min of replay) |
+|---|---|---|---|
+| Day 1 | 4.94 s (rebuild 4.38 s) | 0.66 s (rebuild 0.23 s) | 0.87 s (rebuild 0.48 s) |
+| Day 3 | 13.10 s (rebuild 12.43 s) | 0.68 s (rebuild 0.26 s) | 0.93 s (rebuild 0.51 s) |
+| Day 7 | 28.09 s (rebuild 27.51 s) | 0.65 s (rebuild 0.24 s) | 0.92 s (rebuild 0.52 s) |
+| Day 14 | 51.53 s (rebuild 50.98 s) | 0.65 s (rebuild 0.23 s) | 0.96 s (rebuild 0.55 s) |
+| Day 30 | 102.77 s (rebuild 102.23 s) | 0.67 s (rebuild 0.24 s) | 0.94 s (rebuild 0.54 s) |
+
+| What | Result |
+|---|---|
+| Daytime worst case: day 7, 17:25 (replay 11:30 → 17:25), 3 runs | 2.20–2.25 s (rebuild 1.06–1.08 s), against 30.4 s from the seed |
+| Checkpoint size | 0.48 MB (first, 6 h of history) to 1.71 MB; median 1.58 MB |
+| Storage for 30 simulated days (120 checkpoints, one seed) | 185.9 MB |
+| One checkpoint write at day 30 (encode, gzip, save; median of 5) | 0.133 s |
+| One restore (load, verify the checksum, decode) | 0.240 s |
+| Simulation speed while writing checkpoints | 30-day replay 102.2 s → 114.9 s (25,355 → 22,565 sim-s/s): **12.4% slower** |
+
+The honest part:
+
+- **Latency no longer grows with the branch point.** Branching at day 30 costs the same as at day 1.
+  The remaining cost is the restore (~0.24 s), up to one interval of replay, and the scenario itself.
+- **The "worst case" column is mostly night.** Those branch points sit 5 minutes before a
+  checkpoint, at 05:25, so the 5 h 55 min of replay covers the quiet night. A replay over a busy
+  afternoon costs about twice as much (the daytime row), and the 2-hour scenario itself also takes
+  longer at that time of day.
+- **The first scenario far into a run is not faster.** Someone has to replay from the seed once. That
+  cold run is 12.4% slower than before, because it writes checkpoints on the way. Only later
+  scenarios benefit.
+- **Storage is the price.** Most of each checkpoint (about 1 MB of 1.6 MB) is the 24 hours of
+  5-minute telemetry that scenarios hand to the forecast models. A store that kept each telemetry
+  sample once, instead of once per checkpoint, would need about what the first checkpoint takes
+  (0.48 MB, which carries only 6 h of history) per interval: roughly 3× less. This was not built.
+- **Directory store only.** These numbers use the directory store on a local SSD. The PostGIS store
+  that workers use is tested for correctness, not benchmarked.
+- **One machine, few repeats.** "Before" is a single run per branch point, and the laptop's speed
+  varies between runs (the same 1-day rebuild took ~3 s in November and 4.4 s here).
